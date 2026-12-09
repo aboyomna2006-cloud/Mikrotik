@@ -292,6 +292,86 @@ jobs:
               print(f"Warning: {gap}s passed since the last check, events inside that window are lost")
 
           if session_due:
+              # Name rule (settled with him): a login/logout alert shows the
+              # account login name exactly as written (Arabic, English or digits).
+              # Only when the login name is a MAC-type name does it fall back to
+              # the account comment. active.json carries the router's display name
+              # (the comment, cut at " To "), so the login name is recovered from
+              # users.json. If nothing matches, the name stays as it arrived.
+              NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_ ()[]:+/@"
+
+              def is_mac(value):
+                  parts = str(value or "").replace("-", ":").split(":")
+                  if len(parts) != 6:
+                      return False
+                  for part in parts:
+                      if len(part) != 2:
+                          return False
+                      for ch in part:
+                          if ch not in "0123456789abcdefABCDEF":
+                              return False
+                  return True
+
+              def squash(value):
+                  return " ".join(str(value or "").split()).lower()
+
+              def comment_name(value):
+                  text = " ".join(str(value or "").split())
+                  for mark in (" To ", "[Rem", "[EXPIRED", "(Dev:"):
+                      pos = text.find(mark)
+                      if pos > 0:
+                          text = text[:pos]
+                  return text.strip()
+
+              def router_name(value):
+                  text = str(value or "")
+                  pos = text.find(" To ")
+                  if pos >= 0:
+                      text = text[:pos]
+                  kept = "".join(ch for ch in text if ch in NAME_CHARS)
+                  return " ".join(kept.split())
+
+              logins_by_name = {}
+              name_by_login = {}
+
+              try:
+                  raw_users = json.loads(Path("users.json").read_text())
+                  if isinstance(raw_users, list):
+                      for entry in raw_users:
+                          if not isinstance(entry, dict):
+                              continue
+                          login = " ".join(str(entry.get("n", "")).split())
+                          if not login:
+                              continue
+                          comment = entry.get("c", "")
+                          shown = comment_name(comment)
+                          name_by_login[login.lower()] = shown or login
+                          for key in (comment_name(comment), router_name(comment)):
+                              if not key:
+                                  continue
+                              logins_by_name.setdefault(squash(key), set()).add(login)
+              except Exception:
+                  print("users.json missing or unreadable: names stay as they arrive")
+
+              def display_name(name):
+                  if is_mac(name):
+                      return name_by_login.get(name.lower(), name)
+
+                  logins = logins_by_name.get(squash(name)) or set()
+
+                  if len(logins) != 1:
+                      return name
+
+                  login = sorted(logins)[0]
+
+                  if is_mac(login):
+                      return name
+
+                  if login.lower().startswith("arabic_user_"):
+                      return name
+
+                  return login
+
               def active_rows():
                   try:
                       raw = json.loads(Path("active.json").read_text())
@@ -325,7 +405,7 @@ jobs:
                       print(f"{kind} muted: {name}")
                       return
 
-                  title = SESSION_TITLES[kind].format(name=name)
+                  title = SESSION_TITLES[kind].format(name=display_name(name))
                   body = "IP: " + str(ip or "")
 
                   messaging.send(
