@@ -8,6 +8,7 @@ on:
     paths:
       - accesses_status.json
       - neighbors.json
+      - active.json
   schedule:
     - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
 
@@ -275,98 +276,110 @@ jobs:
           if session.get("last_run"):
               gap = max(0, now - int(session["last_run"]))
 
-          if gap > 180:
-              print(f"Warning: {gap}s passed since the last run, events inside that window are lost")
-
-          def active_rows():
-              try:
-                  raw = json.loads(Path("active.json").read_text())
-              except Exception:
-                  return None
-              if not isinstance(raw, list):
-                  return None
-
-              rows = {}
-
-              for row in raw:
-                  if not isinstance(row, dict):
-                      continue
-
-                  name = " ".join(str(row.get("name", "")).split())
-
-                  if not name:
-                      continue
-
-                  if name not in rows:
-                      rows[name] = str(row.get("ip", "") or "")
-
-              return rows
-
-          def session_alert(kind, name, ip):
-              global session_sent
-
-              slot = kind + "|" + name
-
-              if muted.get(slot, 0) > now:
-                  print(f"{kind} muted: {name}")
-                  return
-
-              title = SESSION_TITLES[kind].format(name=name)
-              body = "IP: " + str(ip or "")
-
-              messaging.send(
-                  messaging.Message(
-                      data={"title": title, "body": body},
-                      android=messaging.AndroidConfig(priority="high"),
-                      topic="abu_yomna_test"
-                  )
-              )
-
-              muted[slot] = now + SESSION_MUTE_SECONDS
-              session_sent += 1
-              print(f"Notification sent: {name} ({kind})")
-
-          rows = active_rows()
+          # active.json is pushed about every 25 seconds, so runs start very
+          # often. The session diff only needs a clock tick, so it is skipped
+          # unless 3 minutes passed since the last real check. Device checks
+          # are untouched and still run on every trigger.
+          SESSION_MIN_GAP = 180
+          session_due = True
           session_sent = 0
 
-          if rows is None or len(rows) == 0:
-              print("Sessions skipped: active.json missing, empty or unreadable")
-          else:
-              for slot in sorted(muted):
-                  if muted[slot] <= now:
-                      del muted[slot]
+          if session.get("last_run") and gap < SESSION_MIN_GAP:
+              session_due = False
+              print(f"Sessions skipped: last check {gap}s ago (guard {SESSION_MIN_GAP}s)")
 
-              if not seeded:
-                  session["users"] = {
-                      name: {"ip": ip, "t": now} for name, ip in rows.items()
-                  }
-                  seeded = True
-                  print(f"Sessions seeded silently: {len(rows)} online")
-              else:
-                  for name in sorted(rows):
-                      if name not in previous_users:
-                          session_alert("in", name, rows[name])
+          if gap > 360:
+              print(f"Warning: {gap}s passed since the last check, events inside that window are lost")
 
-                  for name in sorted(previous_users):
+          if session_due:
+              def active_rows():
+                  try:
+                      raw = json.loads(Path("active.json").read_text())
+                  except Exception:
+                      return None
+                  if not isinstance(raw, list):
+                      return None
+
+                  rows = {}
+
+                  for row in raw:
+                      if not isinstance(row, dict):
+                          continue
+
+                      name = " ".join(str(row.get("name", "")).split())
+
+                      if not name:
+                          continue
+
                       if name not in rows:
-                          session_alert("out", name, (previous_users.get(name) or {}).get("ip", ""))
+                          rows[name] = str(row.get("ip", "") or "")
 
-                  session["users"] = {
-                      name: {"ip": ip, "t": now} for name, ip in rows.items()
-                  }
+                  return rows
 
-          session["seeded"] = seeded
-          session["muted"] = muted
-          session["last_run"] = now
+              def session_alert(kind, name, ip):
+                  global session_sent
 
-          session_file.write_text(
-              json.dumps(
-                  session,
-                  ensure_ascii=False,
-                  indent=2,
-                  sort_keys=True
+                  slot = kind + "|" + name
+
+                  if muted.get(slot, 0) > now:
+                      print(f"{kind} muted: {name}")
+                      return
+
+                  title = SESSION_TITLES[kind].format(name=name)
+                  body = "IP: " + str(ip or "")
+
+                  messaging.send(
+                      messaging.Message(
+                          data={"title": title, "body": body},
+                          android=messaging.AndroidConfig(priority="high"),
+                          topic="abu_yomna_test"
+                      )
+                  )
+
+                  muted[slot] = now + SESSION_MUTE_SECONDS
+                  session_sent += 1
+                  print(f"Notification sent: {name} ({kind})")
+
+              rows = active_rows()
+
+              if rows is None or len(rows) == 0:
+                  print("Sessions skipped: active.json missing, empty or unreadable")
+              else:
+                  for slot in sorted(muted):
+                      if muted[slot] <= now:
+                          del muted[slot]
+
+                  if not seeded:
+                      session["users"] = {
+                          name: {"ip": ip, "t": now} for name, ip in rows.items()
+                      }
+                      seeded = True
+                      print(f"Sessions seeded silently: {len(rows)} online")
+                  else:
+                      for name in sorted(rows):
+                          if name not in previous_users:
+                              session_alert("in", name, rows[name])
+
+                      for name in sorted(previous_users):
+                          if name not in rows:
+                              session_alert("out", name, (previous_users.get(name) or {}).get("ip", ""))
+
+                      session["users"] = {
+                          name: {"ip": ip, "t": now} for name, ip in rows.items()
+                      }
+
+              session["seeded"] = seeded
+              session["muted"] = muted
+              session["last_run"] = now
+
+              session_file.write_text(
+                  json.dumps(
+                      session,
+                      ensure_ascii=False,
+                      indent=2,
+                      sort_keys=True
+                  )
               )
-          )
 
           state_file.write_text(
               json.dumps(
