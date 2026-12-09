@@ -56,6 +56,30 @@ jobs:
 
           SETTLE_SECONDS = 120
 
+          # 192.168.16.135 is Lobna's bullet and appears in both feeds.
+          # It is handled through the neighbours feed only, so it never alerts twice.
+          ACCESS_SKIP_IPS = {
+              "192.168.16.135"
+          }
+
+          # Only these neighbours are in scope. Everything else in neighbours.json
+          # is ignored: 192.168.1.4 is his own computer and 192.168.9.4 is unknown.
+          NEIGHBOR_ALLOW_MACS = {
+              "00:27:22:02:4C:C9",
+              "00:15:6D:4A:CB:37",
+              "00:27:22:16:14:57",
+              "DC:9F:DB:52:14:C1",
+              "DC:9F:DB:50:59:14",
+              "00:15:6D:D6:05:E0"
+          }
+
+          TITLES = {
+              ("Access", "offline"): "\u062d\u062f\u0648\u062b \u0627\u0646\u0642\u0637\u0627\u0639 \u0627\u0643\u0633\u0633 {name}",
+              ("Access", "online"): "\u0631\u062c\u0648\u0639 \u0627\u0643\u0633\u0633 {name}",
+              ("Neighbor", "offline"): "\u062d\u062f\u0648\u062b \u0627\u0646\u0642\u0637\u0627\u0639 \u062c\u0647\u0627\u0632 \u0628\u0648\u0644\u064a\u062a \u062a\u0648\u0632\u064a\u0639 {name}",
+              ("Neighbor", "online"): "\u0631\u062c\u0648\u0639 \u062c\u0647\u0627\u0632 \u0628\u0648\u0644\u064a\u062a \u062a\u0648\u0632\u064a\u0639 {name}"
+          }
+
           state_file = Path("notification_state.json")
 
           def normalise(value):
@@ -73,15 +97,26 @@ jobs:
                   return {"s": "online", "n": 1, "t": 0, "a": 0}
               return {"s": "", "n": 0, "t": 0, "a": 0}
 
+          def in_scope(key):
+              if key.startswith("Access:"):
+                  return key.split(":", 1)[1] not in ACCESS_SKIP_IPS
+              if key.startswith("Neighbor:"):
+                  return key.split(":", 1)[1].upper() in NEIGHBOR_ALLOW_MACS
+              return False
+
           previous = {}
 
           if state_file.exists():
               previous = json.loads(state_file.read_text())
 
           current = {}
+          dropped = []
 
           for key, value in previous.items():
-              current[key] = normalise(value)
+              if in_scope(key):
+                  current[key] = normalise(value)
+              else:
+                  dropped.append(key)
 
           now = int(time.time())
           sent = 0
@@ -120,6 +155,12 @@ jobs:
                       continue
 
                   if status not in ("online", "offline"):
+                      continue
+
+                  if category == "Access" and ip in ACCESS_SKIP_IPS:
+                      continue
+
+                  if category == "Neighbor" and str(mac).upper() not in NEIGHBOR_ALLOW_MACS:
                       continue
 
                   key = category + ":" + identity
@@ -172,15 +213,13 @@ jobs:
                   if not alert:
                       continue
 
-                  if alert == "offline":
-                      title = "\U0001f534 \u062a\u0646\u0628\u064a\u0647: \u0627\u0646\u0642\u0637\u0627\u0639 \u0627\u0644\u0627\u062a\u0635\u0627\u0644"
-                  else:
-                      title = "\U0001f7e2 \u062a\u0646\u0628\u064a\u0647: \u0627\u0633\u062a\u0639\u0627\u062f\u0629 \u0627\u0644\u0627\u062a\u0635\u0627\u0644"
+                  title = TITLES[(category, alert)].format(name=name)
+                  body = "IP: " + str(ip or mac)
 
                   message = messaging.Message(
                       data={
                           "title": title,
-                          "body": f"\u0627\u0644\u062c\u0647\u0627\u0632: {name}\nIP: {ip or mac}"
+                          "body": body
                       },
                       android=messaging.AndroidConfig(
                           priority="high"
@@ -190,7 +229,10 @@ jobs:
 
                   messaging.send(message)
                   sent += 1
-                  print(f"Notification sent: {name} ({alert})")
+                  print(f"Notification sent: {name} ({category} {alert})")
+
+          if dropped:
+              print("Dropped out of scope: " + ", ".join(sorted(dropped)))
 
           state_file.write_text(
               json.dumps(
