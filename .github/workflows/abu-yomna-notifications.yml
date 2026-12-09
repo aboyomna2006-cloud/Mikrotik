@@ -42,6 +42,7 @@ jobs:
           python - <<'PY'
           import os
           import json
+          import time
           from pathlib import Path
           import firebase_admin
           from firebase_admin import credentials, messaging
@@ -53,18 +54,50 @@ jobs:
               credentials.Certificate(config)
           )
 
-          state_file = Path(
-              "notification_state.json"
-          )
+          SETTLE_SECONDS = 120
+
+          state_file = Path("notification_state.json")
+
+          def normalise(value):
+              if isinstance(value, dict):
+                  status = str(value.get("s", ""))
+                  return {
+                      "s": status,
+                      "n": int(value.get("n", 0) or 0),
+                      "t": int(value.get("t", 0) or 0),
+                      "a": int(value.get("a", 1 if status == "offline" else 0) or 0),
+                  }
+              if value == "offline":
+                  return {"s": "offline", "n": 2, "t": 0, "a": 1}
+              if value == "online":
+                  return {"s": "online", "n": 1, "t": 0, "a": 0}
+              return {"s": "", "n": 0, "t": 0, "a": 0}
 
           previous = {}
 
           if state_file.exists():
-              previous = json.loads(
-                  state_file.read_text()
-              )
+              previous = json.loads(state_file.read_text())
 
-          current = dict(previous)
+          current = {}
+
+          for key, value in previous.items():
+              current[key] = normalise(value)
+
+          now = int(time.time())
+          sent = 0
+
+          def short_name(device):
+              name = str(device.get("name", "") or "").strip()
+
+              if "||" in name:
+                  name = name.split("||")[-1].strip()
+
+              if not name or name == "Unknown Device":
+                  name = str(
+                      device.get("mac", "") or device.get("ip", "") or ""
+                  ).strip()
+
+              return name or "Unknown"
 
           sources = [
               ("accesses_status.json", "Access"),
@@ -79,7 +112,6 @@ jobs:
               for device in devices:
                   ip = device.get("ip", "")
                   mac = device.get("mac", "")
-                  name = device.get("name", "Unknown")
                   status = device.get("state", "")
 
                   identity = mac or ip
@@ -87,34 +119,78 @@ jobs:
                   if not identity:
                       continue
 
-                  key = category + ":" + identity
-
                   if status not in ("online", "offline"):
                       continue
 
-                  old_status = previous.get(key)
+                  key = category + ":" + identity
+                  prev = current.get(
+                      key, {"s": "", "n": 0, "t": 0, "a": 0}
+                  )
+                  name = short_name(device)
+                  alert = ""
 
-                  if old_status and old_status != status:
-                      if status == "offline":
-                          title = "🔴 تنبيه: انقطاع الاتصال"
+                  if status == "offline":
+                      if prev["s"] == "offline":
+                          count = min(prev["n"] + 1, 2)
+                          since = prev["t"] or now
+                          alerted = prev["a"]
                       else:
-                          title = "🟢 تنبيه: استعادة الاتصال"
+                          count = 1
+                          since = now
+                          alerted = 0
 
-                      message = messaging.Message(
-                          data={
-                              "title": title,
-                              "body": f"الجهاز: {name}\nIP: {ip or mac}"
-                          },
-                          android=messaging.AndroidConfig(
-                              priority="high"
-                          ),
-                          topic="abu_yomna_test"
-                      )
+                      if (
+                          alerted == 0
+                          and count >= 2
+                          and now - since >= SETTLE_SECONDS
+                      ):
+                          alert = "offline"
+                          alerted = 1
 
-                      messaging.send(message)
-                      print(f"Notification sent: {name}")
+                      current[key] = {
+                          "s": "offline",
+                          "n": count,
+                          "t": since,
+                          "a": alerted
+                      }
+                  else:
+                      if prev["s"] == "offline" and prev["a"] == 1:
+                          alert = "online"
 
-                  current[key] = status
+                      if prev["s"] == "online":
+                          since = prev["t"] or now
+                      else:
+                          since = now
+
+                      current[key] = {
+                          "s": "online",
+                          "n": 1,
+                          "t": since,
+                          "a": 0
+                      }
+
+                  if not alert:
+                      continue
+
+                  if alert == "offline":
+                      title = "馃敶 鬲賳亘賷賴: 丕賳賯胤丕毓 丕賱丕鬲氐丕賱"
+                  else:
+                      title = "馃煝 鬲賳亘賷賴: 丕爻鬲毓丕丿丞 丕賱丕鬲氐丕賱"
+
+                  message = messaging.Message(
+                      data={
+                          "title": title,
+                          "body": f"丕賱噩賴丕夭: {name}\nIP: {ip or mac}"
+                      },
+                      android=messaging.AndroidConfig(
+                          priority="high"
+                      ),
+                      topic="abu_yomna_test"
+                  )
+
+                  messaging.send(message)
+                  sent += 1
+                  print(f"Notification sent: {name} ({alert})")
 
           state_file.write_text(
               json.dumps(
@@ -125,7 +201,7 @@ jobs:
               )
           )
 
-          print("Monitoring completed")
+          print(f"Monitoring completed: {sent} notification(s)")
           PY
 
       - name: Save monitoring state
