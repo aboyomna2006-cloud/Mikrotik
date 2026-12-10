@@ -39,6 +39,7 @@ jobs:
       - name: Monitor devices
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python - <<'PY'
           import os
@@ -292,6 +293,113 @@ jobs:
               print(f"Warning: {gap}s passed since the last check, events inside that window are lost")
 
           if session_due:
+              # Event time, not arrival time. active.json carries "u", the
+              # router's own session uptime, so a login time is exact: the
+              # moment the router published the snapshot minus that uptime.
+              # The publish moment is the commit time of active.json, never
+              # this run's clock, because a run can start minutes later.
+              import datetime as dt
+              import subprocess
+              import urllib.request
+
+              try:
+                  from zoneinfo import ZoneInfo
+                  LOCAL_TZ = ZoneInfo("Africa/Cairo")
+              except Exception:
+                  LOCAL_TZ = dt.timezone(dt.timedelta(hours=2))
+
+              def snapshot_time():
+                  # The commit that last touched active.json, so the moment always
+                  # matches the bytes we just read. The API is the fallback for a
+                  # shallow checkout that does not carry that commit.
+                  try:
+                      done = subprocess.run(
+                          ["git", "log", "-1", "--format=%ct", "--", "active.json"],
+                          capture_output=True, text=True, timeout=20
+                      )
+                      value = done.stdout.strip()
+                      if value.isdigit():
+                          return int(value)
+                  except Exception as exc:
+                      print("Snapshot time from git failed: " + str(exc))
+                  repo = os.environ.get("GITHUB_REPOSITORY", "")
+                  token = os.environ.get("GITHUB_TOKEN", "")
+                  if repo and token:
+                      try:
+                          req = urllib.request.Request(
+                              "https://api.github.com/repos/" + repo + "/commits?path=active.json&per_page=1",
+                              headers={"Authorization": "Bearer " + token, "User-Agent": "Abu-Yomna"}
+                          )
+                          with urllib.request.urlopen(req, timeout=15) as res:
+                              data = json.loads(res.read().decode("utf-8"))
+                          stamp = data[0]["commit"]["committer"]["date"]
+                          moment = dt.datetime.strptime(str(stamp)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+                          return int(moment.timestamp())
+                      except Exception as exc:
+                          print("Snapshot time from API failed: " + str(exc))
+                  print("Snapshot time unknown, using this run's clock")
+                  return int(time.time())
+
+              def uptime_seconds(value):
+                  text = str(value or "").strip()
+                  if not text:
+                      return None
+                  days = 0
+                  while text[:1].isdigit():
+                      cut = 0
+                      while cut < len(text) and text[cut].isdigit():
+                          cut += 1
+                      if cut < len(text) and text[cut] in "wd":
+                          days += int(text[:cut]) * (7 if text[cut] == "w" else 1)
+                          text = text[cut + 1:]
+                      else:
+                          break
+                  try:
+                      parts = [int(part) for part in text.split(":")]
+                  except Exception:
+                      return None
+                  if len(parts) == 3:
+                      secs = parts[0] * 3600 + parts[1] * 60 + parts[2]
+                  elif len(parts) == 2:
+                      secs = parts[0] * 60 + parts[1]
+                  elif len(parts) == 1:
+                      secs = parts[0]
+                  else:
+                      return None
+                  return days * 86400 + secs
+
+              def active_uptimes():
+                  try:
+                      raw = json.loads(Path("active.json").read_text())
+                  except Exception:
+                      return {}
+                  if not isinstance(raw, list):
+                      return {}
+                  oldest = {}
+                  for row in raw:
+                      if not isinstance(row, dict):
+                          continue
+                      name = " ".join(str(row.get("name", "")).split())
+                      if not name:
+                          continue
+                      secs = uptime_seconds(row.get("u"))
+                      if secs is None:
+                          continue
+                      if secs > oldest.get(name, -1):
+                          oldest[name] = secs
+                  return oldest
+
+              def clock(stamp):
+                  if not stamp:
+                      return ""
+                  try:
+                      local = dt.datetime.fromtimestamp(int(stamp), LOCAL_TZ)
+                  except Exception:
+                      return ""
+                  hour = local.hour % 12 or 12
+                  suffix = "\u0635" if local.hour < 12 else "\u0645"
+                  return str(hour) + ":" + ("%02d" % local.minute) + " " + suffix
+
               # Name rule (settled with him): a login/logout alert shows the
               # account login name exactly as written (Arabic, English or digits).
               # Only when the login name is a MAC-type name does it fall back to
@@ -396,7 +504,7 @@ jobs:
 
                   return rows
 
-              def session_alert(kind, name, ip):
+              def session_alert(kind, name, ip, stamp):
                   global session_sent
 
                   slot = kind + "|" + name
@@ -408,9 +516,20 @@ jobs:
                   title = SESSION_TITLES[kind].format(name=display_name(name))
                   body = "IP: " + str(ip or "")
 
+                  shown = clock(stamp)
+
+                  if shown:
+                      label = "\u0627\u0644\u0648\u0642\u062a" if kind == "in" else "\u0622\u062e\u0631 \u0638\u0647\u0648\u0631"
+                      body = body + " \u2022 " + label + ": " + shown
+
+                  payload = {"title": title, "body": body}
+
+                  if stamp:
+                      payload["when"] = str(int(stamp))
+
                   messaging.send(
                       messaging.Message(
-                          data={"title": title, "body": body},
+                          data=payload,
                           android=messaging.AndroidConfig(priority="high"),
                           topic="abu_yomna_test"
                       )
@@ -418,7 +537,7 @@ jobs:
 
                   muted[slot] = now + SESSION_MUTE_SECONDS
                   session_sent += 1
-                  print(f"Notification sent: {name} ({kind})")
+                  print(f"Notification sent: {name} ({kind}) at {shown or 'unknown'}")
 
               rows = active_rows()
 
@@ -436,13 +555,25 @@ jobs:
                       seeded = True
                       print(f"Sessions seeded silently: {len(rows)} online")
                   else:
+                      # The snapshot's own moment, and the uptime each account
+                      # held inside it. A login is that moment minus the oldest
+                      # session the account has, so two devices still read as
+                      # one account that came online once.
+                      published = snapshot_time()
+                      uptimes = active_uptimes()
+
                       for name in sorted(rows):
                           if name not in previous_users:
-                              session_alert("in", name, rows[name])
+                              secs = uptimes.get(name)
+                              stamp = published - secs if secs is not None else published
+                              session_alert("in", name, rows[name], stamp)
 
                       for name in sorted(previous_users):
                           if name not in rows:
-                              session_alert("out", name, (previous_users.get(name) or {}).get("ip", ""))
+                              gone = previous_users.get(name) or {}
+                              # A logout is only known to have happened after the
+                              # last check that still saw the account online.
+                              session_alert("out", name, gone.get("ip", ""), int(gone.get("t") or 0))
 
                       session["users"] = {
                           name: {"ip": ip, "t": now} for name, ip in rows.items()
