@@ -1,36 +1,25 @@
 {
-  "last_run": 1796915292,
+  "last_run": 1796915476,
   "muted": {
-    "in|Dahab Hussin Elkholy": 1796915592,
-    "out|Abdallah Oppo Mobile": 1796915410,
-    "out|Asmaa Sobhy2": 1796915410,
-    "out|Dahab Hussin Elkholy": 1796915410,
-    "out|Ghoneim Fawry Machine": 1796915410,
-    "out|Hanaa Realme 7 Pro": 1796915410,
-    "out|Mohamed Antar": 1796915410,
-    "out|Mohmed Marie": 1796915410,
-    "out|Nariman": 1796915410,
-    "out|Sama Ahmed Abdel-Aziz": 1796915410,
-    "out|Yousef Ahmed Abdelaziz": 1796915410,
-    "out|Zaynab Mohamed Redmi Note11 Pro": 1796915410
+    "in|Dahab Hussin Elkholy": 1796915592
   },
   "seeded": true,
   "users": {
     "Dahab Hussin Elkholy": {
       "ip": "1.1.1.17",
-      "t": 1796915292
+      "t": 1796915476
     },
     "Galaxy Tab": {
       "ip": "1.1.1.110",
-      "t": 1796915292
+      "t": 1796915476
     },
     "Masoud Behiry": {
       "ip": "1.1.1.47",
-      "t": 1796915292
+      "t": 1796915476
     },
     "Ropy Hamada": {
       "ip": "1.1.1.64",
-      "t": 1796915292
+      "t": 1796915476
     }
   }
 }
