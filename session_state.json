@@ -1,69 +1,26 @@
 {
-  "last_run": 1798123108,
+  "last_run": 1798124513,
   "muted": {
-    "out|Mohmed Marie": 1798123221
+    "out|Abdallah Oppo Mobile": 1798124813,
+    "out|Abdo Aboda Kholy": 1798124813,
+    "out|Asmaa Sobhy2": 1798124813,
+    "out|Galaxy Tab": 1798124813,
+    "out|Ghoneim Fawry Machine": 1798124813,
+    "out|Heba": 1798124813,
+    "out|Masoud Behiry": 1798124813,
+    "out|Moamen": 1798124813,
+    "out|Mohamed Antar": 1798124813,
+    "out|Ropy Hamada": 1798124813,
+    "out|Sophi Eloksh": 1798124813,
+    "out|Wafaa Salah": 1798124813,
+    "out|Yousef Ahmed Abdelaziz": 1798124813,
+    "out|Zaynab Mohamed Redmi Note11 Pro": 1798124813
   },
   "seeded": true,
   "users": {
-    "Abdallah Oppo Mobile": {
-      "ip": "1.1.1.249",
-      "t": 1798123108
-    },
-    "Abdo Aboda Kholy": {
-      "ip": "1.1.1.32",
-      "t": 1798123108
-    },
-    "Asmaa Sobhy2": {
-      "ip": "1.1.1.27",
-      "t": 1798123108
-    },
-    "Galaxy Tab": {
-      "ip": "1.1.1.118",
-      "t": 1798123108
-    },
-    "Ghoneim Fawry Machine": {
-      "ip": "1.1.1.137",
-      "t": 1798123108
-    },
     "Hanaa Realme 7 Pro": {
       "ip": "1.1.1.101",
-      "t": 1798123108
-    },
-    "Heba": {
-      "ip": "1.1.1.58",
-      "t": 1798123108
-    },
-    "Masoud Behiry": {
-      "ip": "1.1.1.253",
-      "t": 1798123108
-    },
-    "Moamen": {
-      "ip": "1.1.1.70",
-      "t": 1798123108
-    },
-    "Mohamed Antar": {
-      "ip": "1.1.1.25",
-      "t": 1798123108
-    },
-    "Ropy Hamada": {
-      "ip": "1.1.1.57",
-      "t": 1798123108
-    },
-    "Sophi Eloksh": {
-      "ip": "1.1.1.248",
-      "t": 1798123108
-    },
-    "Wafaa Salah": {
-      "ip": "1.1.1.30",
-      "t": 1798123108
-    },
-    "Yousef Ahmed Abdelaziz": {
-      "ip": "1.1.1.6",
-      "t": 1798123108
-    },
-    "Zaynab Mohamed Redmi Note11 Pro": {
-      "ip": "1.1.1.66",
-      "t": 1798123108
+      "t": 1798124513
     }
   }
 }
